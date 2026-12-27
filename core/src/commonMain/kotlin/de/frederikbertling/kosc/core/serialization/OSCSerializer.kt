@@ -137,6 +137,7 @@ object OSCSerializer {
         oscArguments.forEach {
             writeTypeTag(it)
         }
+        writeNull()
         align()
         oscArguments.forEach {
             write(it)
