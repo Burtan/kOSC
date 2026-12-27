@@ -1,42 +1,87 @@
 package de.frederikbertling.kosc.udp.test
 
 import de.frederikbertling.kosc.core.spec.OSCMessage
-import de.frederikbertling.kosc.core.spec.OSCPacket
 import de.frederikbertling.kosc.core.spec.args.OSCFloat32
 import de.frederikbertling.kosc.udp.OSCUDPClient
 import de.frederikbertling.kosc.udp.OSCUDPServer
 import io.ktor.network.sockets.*
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
-import kotlin.random.Random
-import kotlin.random.nextInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertTrue
 
 class OSCUDPSocketTest {
 
     private val testPacket = OSCMessage("/test", OSCFloat32(1.93127f))
 
     @Test
-    fun testOscUdpSocket1() = runTest {
-        // test sockets with only receiving and only sending functions
-        val port = Random.nextInt(8080..8090)
-        val listener = OSCUDPServer(
-            port = port
-        )
-        val client = OSCUDPClient(
-            remoteAddress = InetSocketAddress("127.0.0.1", port)
-        )
-        testClient(client, listener)
-        listener.close()
-        client.close()
+    fun independentClientAndServer() = runTest {
+        val server = OSCUDPServer(port = 0)
+        try {
+            assertTrue(server.port > 0)
+            assertEquals(server.port, server.localAddress.port())
+            val client = OSCUDPClient(InetSocketAddress("127.0.0.1", server.port))
+            try {
+                assertTrue(client.localAddress.port() > 0)
+                val packets = async(start = CoroutineStart.UNDISPATCHED) {
+                    server.packetFlow.take(5).toList()
+                }
+                repeat(9) { client.send(testPacket) }
+                assertEquals(List(5) { testPacket }, packets.await())
+            } finally {
+                client.closeAndJoin()
+            }
+        } finally {
+            server.closeAndJoin()
+        }
     }
 
     @Test
-    fun testOscUdpSocket2() = runTest {
+    fun replyOnBoundPort() = runTest {
+        val sender = OSCUDPServer(port = 0)
+        try {
+            val peer = OSCUDPServer(port = 0)
+            try {
+                val request = async(start = CoroutineStart.UNDISPATCHED) { peer.datagramFlow.first() }
+                val reply = async(start = CoroutineStart.UNDISPATCHED) { sender.packetFlow.first() }
+                sender.send(testPacket, InetSocketAddress("127.0.0.1", peer.port))
+                val received = request.await()
+                assertEquals(testPacket, received.packet)
+                assertEquals(sender.port, received.source.port())
+                val response = OSCMessage("/reply", OSCFloat32(0.5f))
+                peer.send(response, received.source)
+                assertEquals(response, reply.await())
+            } finally {
+                peer.closeAndJoin()
+            }
+        } finally {
+            sender.closeAndJoin()
+        }
+    }
+
+    @Test
+    fun closeAndJoinReleasesPortAndPreservesScope() = runTest {
+        val port = OSCUDPServer(port = 0, scope = this).let {
+            it.closeAndJoin()
+            it.port
+        }
+        repeat(10) {
+            val server = OSCUDPServer(port, scope = this)
+            server.close()
+            server.closeAndJoin()
+            assertTrue(isActive)
+        }
+    }
+
+    @Test
+    fun invalidAddressesFailOnConstruction() = runTest {
         // test error on initiation
 
         // invalid in port
@@ -60,42 +105,4 @@ class OSCUDPSocketTest {
             )
         }
     }
-    
-    private suspend fun testClient(client: OSCUDPClient, listener: OSCUDPServer) = coroutineScope {
-        val packets = mutableListOf<OSCPacket>()
-
-        val isCollectingFlow = MutableStateFlow(false)
-
-        launch {
-            listener
-                .packetFlow
-                .onSubscription {
-                    isCollectingFlow.emit(true)
-                }
-                .take(5)
-                .toCollection(packets)
-
-            packets.forEach {
-                assertEquals(testPacket, it)
-            }
-            assertEquals(5, packets.size)
-        }
-
-        // await collecting
-        isCollectingFlow.filter { it }.first()
-
-        launch {
-            // some udp packets are allowed to fail
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-            client.send(testPacket)
-        }
-    }
-
 }
