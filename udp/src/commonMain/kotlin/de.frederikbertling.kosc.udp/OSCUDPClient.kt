@@ -1,50 +1,27 @@
 package de.frederikbertling.kosc.udp
 
-import de.frederikbertling.kosc.core.serialization.OSCSerializer
 import de.frederikbertling.kosc.core.spec.OSCPacket
 import de.frederikbertling.kosc.core.transport.OSCClient
-import io.ktor.network.selector.*
 import io.ktor.network.sockets.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.runBlocking
-import kotlinx.io.Buffer
-
 
 /**
- * OSCUDPClient connects to sockets synchronously. Constructors should only be used in a
- * suspending thread.
+ * A send-only UDP client. Construction opens the socket synchronously.
+ * To receive replies on the sending port, use [OSCUDPServer.send].
  */
 class OSCUDPClient(
     val remoteAddress: SocketAddress,
 ) : OSCClient {
+    private val endpoint = UDPEndpoint { connect(remoteAddress) }
 
-    private var clientSocket: ConnectedDatagramSocket? = null
-
-    init {
-        clientSocket = runBlocking {
-            val selectorManager = SelectorManager(Dispatchers.IO)
-
-            aSocket(selectorManager)
-                .udp()
-                .connect(remoteAddress)
-        }
-    }
+    /** The actual local address and port chosen for outgoing packets. */
+    val localAddress = endpoint.socket.localAddress
 
     override suspend fun send(packet: OSCPacket) {
-        val data = OSCSerializer.serialize(packet)
-        val datagram = Datagram(
-            packet = Buffer()
-                .apply {
-                    write(data)
-                },
-            address = clientSocket!!.remoteAddress
-        )
-        clientSocket!!.send(datagram)
+        endpoint.socket.sendPacket(packet, remoteAddress)
     }
 
-    override fun close() {
-        clientSocket!!.close()
-    }
+    override fun close() = endpoint.close()
 
+    /** Wait for the socket and selector to release their resources. */
+    suspend fun closeAndJoin() = endpoint.closeAndJoin()
 }

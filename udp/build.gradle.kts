@@ -50,10 +50,10 @@ kotlin {
     sourceSets {
         commonMain {
             dependencies {
-                implementation(libs.coroutines.core)
+                api(libs.coroutines.core)
                 implementation(libs.kx.io)
-                implementation(libs.ktor.network)
-                implementation(project(":core"))
+                api(libs.ktor.network)
+                api(project(":core"))
             }
         }
         commonTest {
