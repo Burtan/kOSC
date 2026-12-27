@@ -30,9 +30,17 @@ class OSCMessageTest {
         OSCMessage("/int", OSCInt32(99)) to byteArrayOf(47, 105, 110, 116, 0, 0, 0, 0, 44, 105, 0, 0, 0, 0, 0, 99),
         // ArgumentFloat
         OSCMessage("/float", OSCFloat32(999.9f)) to byteArrayOf(47, 102, 108, 111, 97, 116, 0, 0, 44, 102, 0, 0, 68, 121, -7, -102),
+        // A comma and three tags fill a word. The terminator needs its own padded word.
+        OSCMessage("/a", listOf(OSCFloat32(0.5f), OSCInt32(17), OSCString("On"))) to byteArrayOf(
+            47, 97, 0, 0,
+            44, 102, 105, 115, 0, 0, 0, 0,
+            63, 0, 0, 0, 0, 0, 0, 17, 79, 110, 0, 0
+        ),
     )
 
     private val msgData = listOf(
+        // The type tag string fills two words before its terminator.
+        OSCMessage("/seven", List(7) { OSCInt32(it) }),
         // edge cases
         OSCMessage("/1234", OSCFloat32(Float.MIN_VALUE)),
         OSCMessage("/1234", OSCFloat32(Float.MAX_VALUE)),
